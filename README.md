@@ -22,19 +22,19 @@ Pin the plugin by a full commit SHA, as above, so every machine runs the same pl
 
 - **The command-line tools:** the plugin reads Google's list of SDK packages, `repository2-3.xml`, and hands mise the archive of the version for this system with the SHA-1 Google publishes for it, which is all Google publishes. mise downloads it, checks it and records its address and checksum in `mise.lock`, for every platform. The tools then go into `cmdline-tools/<version>`, where they expect to find themselves.
 - **The packages:** the command-line tools' own `android` program installs them, with `android --no-metrics --sdk=<SDK> sdk install <packages>`. It accepts the packages' licenses itself and asks nothing, and `--no-metrics` keeps it from reporting its use to Google.
-- **Repair:** whenever mise decides whether the tool needs installing, the plugin checks each package's folder, its path with each `;` as a folder, such as `ndk/30.0.16248370`, with no network. When one is missing, mise runs the install step again on the same SDK, which adds just that. Nothing is ever removed: `mise uninstall android-sdk@<version>` removes the whole SDK.
+- **Repair:** whenever mise decides whether the tool needs installing, the plugin checks each package's folder, its path with each `;` as a folder, such as `ndk/30.0.16248370`, for the `package.xml` that Google's tools write once a package is whole, with no network. When one is missing, mise runs the install step again on the same SDK, which adds just that. Nothing is ever removed: `mise uninstall android-sdk@<version>` removes the whole SDK.
 
 ## What It Hands On
 
 - **`ANDROID_SDK_ROOT` and `ANDROID_HOME`:** the SDK's folder.
 - **`ANDROID_NDK_ROOT`:** the first `ndk;<version>` package's folder, when the options name one.
-- **`PATH`:** the command-line tools' `bin` and the SDK's `platform-tools`.
+- **`PATH`:** the command-line tools' `bin`, and the SDK's `platform-tools` when it has them; name `platform-tools` among the packages to get `adb`.
 
 Each path has forward slashes on every system, which Gradle, CMake and Java take on Windows too.
 
 ## Limits
 
-Google builds the `android` program, the NDK, the build-tools and the platform-tools for Linux only as x86-64 programs, so on Linux ARM64 the packages cannot be installed.
+Google builds the `android` program, the NDK, the build-tools and the platform-tools for Linux only as x86-64 programs, so on Linux ARM64 the install stops with a message that says so before it tries any package. Each version of the command-line tools has an SDK folder of its own, so moving to another version installs every package again.
 
 ## Requirements
 

@@ -4,7 +4,8 @@
 
 -- Hands on the SDK as ANDROID_SDK_ROOT and ANDROID_HOME, the NDK the
 -- options name as ANDROID_NDK_ROOT, each with forward slashes, and puts the
--- command-line tools' and the platform-tools' programs on PATH.
+-- command-line tools' and, when the SDK has them, the platform-tools'
+-- programs on PATH.
 function PLUGIN:EnvKeys(ctx)
     local file = require("file")
     local sdk = require("sdk")
@@ -20,6 +21,9 @@ function PLUGIN:EnvKeys(ctx)
         end
     end
     keys[#keys + 1] = { key = "PATH", value = file.join_path(sdk.tools_dir(ctx.path, ctx.version), "bin") }
-    keys[#keys + 1] = { key = "PATH", value = file.join_path(ctx.path, "platform-tools") }
+    local platform_tools = file.join_path(ctx.path, "platform-tools")
+    if file.exists(platform_tools) then
+        keys[#keys + 1] = { key = "PATH", value = platform_tools }
+    end
     return keys
 end

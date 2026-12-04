@@ -113,16 +113,17 @@ function M.package_dir(root, package)
     return path
 end
 
--- Whether a folder exists and holds something.
-local function filled(folder)
-    return file.exists(folder) and #file.list(folder) > 0
+-- Whether a package is installed whole: Google's tools write its
+-- package.xml once it is, so a package cut off half-way does not count.
+local function installed(folder)
+    return file.exists(file.join_path(folder, "package.xml"))
 end
 
 -- The packages of a list that the SDK lacks.
 function M.missing(root, list)
     local result = {}
     for _, package in ipairs(list) do
-        if not filled(M.package_dir(root, package)) then
+        if not installed(M.package_dir(root, package)) then
             table.insert(result, package)
         end
     end
@@ -171,6 +172,12 @@ end
 -- status 0 even for a package it does not know, so each folder is checked
 -- afterwards.
 function M.install_packages(root, version, list)
+    -- Google builds the android program, the NDK, the build-tools and the
+    -- platform-tools for Linux only as x86-64 programs.
+    if RUNTIME.osType == "linux" and RUNTIME.archType ~= "amd64" then
+        error("Google ships Android's SDK packages for Linux only as x86-64 programs, so "
+            .. table.concat(list, ", ") .. " cannot be installed on Linux " .. RUNTIME.archType, 0)
+    end
     local bin = file.join_path(M.tools_dir(root, version), "bin")
     local program = file.join_path(bin, "android")
     for _, name in ipairs({ "android.exe", "android.bat" }) do

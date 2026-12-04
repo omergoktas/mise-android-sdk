@@ -28,7 +28,7 @@ Pin the plugin by a full commit SHA, as above, so every machine runs the same pl
 
 - **`ANDROID_SDK_ROOT` and `ANDROID_HOME`:** the SDK's folder.
 - **`ANDROID_NDK_ROOT`:** the first `ndk;<version>` package's folder, when the options name one.
-- **`PATH`:** the command-line tools' `bin`, and the SDK's `platform-tools` when it has them; name `platform-tools` among the packages to get `adb`.
+- **`PATH`:** the command-line tools' `bin`, and the SDK's `platform-tools` and `emulator` folders when it has them; name `platform-tools` among the packages to get `adb`, and `emulator` to get the emulator. Google ships the emulator for macOS, and for Linux and Windows on x86-64 alone.
 
 Each path has forward slashes on every system, which Gradle, CMake and Java take on Windows too.
 

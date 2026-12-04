@@ -7,7 +7,7 @@
 -- name, such as a platform, the build-tools and the NDK.
 PLUGIN = {
     name = "android-sdk",
-    version = "1.0.0",
+    version = "1.1.0",
     description = "Install an Android SDK: Google's command-line tools and the packages the options name",
     homepage = "https://github.com/omergoktas/mise-android-sdk",
     license = "MIT",

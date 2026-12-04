@@ -6,13 +6,13 @@ A [mise](https://mise.jdx.dev) tool plugin that installs an Android SDK: Google'
 
 ```toml
 [plugins]
-android-sdk = "https://github.com/omergoktas/mise-android-sdk#<full commit SHA>"
+android-sdk = "https://github.com/omergoktas/mise-android-sdk/archive/<full commit SHA>.zip"
 
 [tools]
 android-sdk = { version = "23.0", packages = ["platforms;android-37.0", "build-tools;36.0.0", "ndk;30.0.16248370"] }
 ```
 
-Pin the plugin by a full commit SHA, as above, so every machine runs the same plugin code. The version is that of Google's command-line tools; `mise ls-remote android-sdk` lists them. The tool fits a task's own `tools` as well as `[tools]`.
+Pin the plugin by a full commit SHA, as above, so every machine runs the same plugin code. The archive URL needs no git on the machine, which a `#<commit>` git URL does. mise keeps an installed plugin when its URL changes, so after moving the pin, run `mise plugins install --force android-sdk <new URL>` on each machine. The version is that of Google's command-line tools; `mise ls-remote android-sdk` lists them. The tool fits a task's own `tools` as well as `[tools]`.
 
 ## Options
 

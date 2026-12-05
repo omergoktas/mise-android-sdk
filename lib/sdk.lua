@@ -157,13 +157,27 @@ function M.place_tools(root, version)
     end
 end
 
--- Quotes a value as one argument for the shell cmd.exec starts: sh, or cmd
--- on Windows, where no argument this plugin passes holds a double quote.
-local function quote(value)
-    if RUNTIME.osType == "windows" then
-        return '"' .. value .. '"'
+-- Runs a program with the arguments given, each passed exactly as it is, and
+-- returns what it printed. Raises with the program's own messages when it
+-- fails. Needs at least one argument.
+--
+-- cmd.exec takes shell code, which it runs with sh -c, or cmd /C on Windows,
+-- so every value would need quoting for that shell. Its shell option, from
+-- mise 2026.12.2 on, names the program mise starts in place of that shell,
+-- with the option's other items as the program's first arguments and the
+-- command string as its last. So the program and all arguments but the last
+-- go into the option, and the last argument stands in for the command: mise
+-- starts the program itself, and no shell reads the values in between. On
+-- Windows, Rust's standard library, which mise starts it with, quotes each
+-- argument the way Windows programs read their command line back, and runs
+-- a .bat or .cmd file through cmd itself, quoting each argument for cmd and
+-- keeping its % signs from naming variables.
+local function exec(program, arguments)
+    local shell = { program }
+    for index = 1, #arguments - 1 do
+        table.insert(shell, arguments[index])
     end
-    return "'" .. (value:gsub("'", "'\\''")) .. "'"
+    return cmd.exec(arguments[#arguments], { shell = shell })
 end
 
 -- Installs packages into the SDK with the android program of Google's
@@ -185,11 +199,11 @@ function M.install_packages(root, version, list)
             program = file.join_path(bin, name)
         end
     end
-    local words = { quote(program), "--no-metrics", quote("--sdk=" .. root), "sdk", "install" }
+    local arguments = { "--no-metrics", "--sdk=" .. root, "sdk", "install" }
     for _, package in ipairs(list) do
-        table.insert(words, quote(package))
+        table.insert(arguments, package)
     end
-    cmd.exec(table.concat(words, " "))
+    exec(program, arguments)
     local still = M.missing(root, list)
     if #still > 0 then
         error("android did not install " .. table.concat(still, ", ") .. " into " .. root, 0)

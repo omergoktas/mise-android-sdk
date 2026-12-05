@@ -38,7 +38,7 @@ Google builds the `android` program, the NDK, the build-tools and the platform-t
 
 ## Requirements
 
-mise 2026.12.2 or newer, the version it was tested with, on Linux, macOS or Windows.
+mise 2026.12.2 or newer, whose `cmd.exec` takes the `shell` option that the plugin starts its programs with, on Linux, macOS or Windows.
 
 ## License
 

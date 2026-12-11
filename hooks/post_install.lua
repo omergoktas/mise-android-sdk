@@ -2,18 +2,17 @@
 -- SPDX-License-Identifier: MIT
 -- Copyright (c) 2026 Ömer Göktaş
 
--- Moves the command-line tools into cmdline-tools/<version>, where they
--- expect to be, and installs the packages the options name that the SDK
--- lacks. mise runs this hook for a new install, and again on an existing one
--- whenever MiseInstallSatisfied finds a package missing.
+-- Ensures the pinned command-line tools are installed in the bundle (removing
+-- any older courier version) and installs every package requested in
+-- options.packages that the bundle currently lacks.
 function PLUGIN:PostInstall(ctx)
     local log = require("log")
     local sdk = require("sdk")
-    local root, version = ctx.rootPath, ctx.runtimeVersion
-    sdk.place_tools(root, version)
+    local root = ctx.rootPath
+    sdk.ensure_cmdline_tools(root)
     local missing = sdk.missing(root, sdk.requested(ctx.options))
     if #missing > 0 then
         log.info("installing " .. table.concat(missing, ", "))
-        sdk.install_packages(root, version, missing)
+        sdk.install_packages(root, missing)
     end
 end

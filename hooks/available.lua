@@ -2,12 +2,8 @@
 -- SPDX-License-Identifier: MIT
 -- Copyright (c) 2026 Ömer Göktaş
 
--- Lists the released versions of Google's command-line tools, newest first.
-function PLUGIN:Available(ctx)
-    local sdk = require("sdk")
-    local result = {}
-    for _, version in ipairs(sdk.versions(sdk.index())) do
-        table.insert(result, { version = version })
-    end
-    return result
+-- Tool versions are user-chosen bundle names (such as "pool"), not
+-- command-line tools versions; "pool" is the default bundle name.
+function PLUGIN:Available(_ctx)
+    return { { version = "pool" } }
 end

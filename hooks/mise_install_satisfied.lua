@@ -2,15 +2,16 @@
 -- SPDX-License-Identifier: MIT
 -- Copyright (c) 2026 Ömer Göktaş
 
--- Reports whether the SDK holds the command-line tools and every package the
--- options name, whole, from their folders alone, with no network. When it does not,
--- mise runs PostInstall again on the same SDK, which adds just what is
--- missing.
+-- Reports whether the bundle holds the pinned command-line tools and every
+-- package requested in options.packages, from disk alone with no network. When
+-- not, mise runs PostInstall again on the same bundle to add only what lacks.
 function PLUGIN:MiseInstallSatisfied(ctx)
-    local file = require("file")
     local sdk = require("sdk")
-    if not file.exists(file.join_path(sdk.tools_dir(ctx.path, ctx.version), "bin")) then
-        return { satisfied = false, reason = "the command-line tools are not in cmdline-tools/" .. ctx.version }
+    if not sdk.has_cmdline_tools(ctx.path) then
+        return {
+            satisfied = false,
+            reason = "command-line tools " .. sdk.cmdline_tools_version .. " are not installed",
+        }
     end
     local missing = sdk.missing(ctx.path, sdk.requested(ctx.options))
     if #missing > 0 then

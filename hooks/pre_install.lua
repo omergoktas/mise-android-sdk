@@ -2,12 +2,11 @@
 -- SPDX-License-Identifier: MIT
 -- Copyright (c) 2026 Ömer Göktaş
 
--- Hands mise the command-line tools' archive for the system it describes,
--- with the SHA-1 Google publishes for it: mise downloads it, checks it,
--- unpacks it into the install folder and records both in mise.lock. mise
--- also calls this hook for every other system while it locks.
+-- Hands mise no download: PostInstall installs the pinned command-line tools
+-- and the requested SDK packages. Validates the bundle name so no path escapes
+-- the install root.
 function PLUGIN:PreInstall(ctx)
     local sdk = require("sdk")
-    local archive = sdk.archive(sdk.index(), ctx.version)
-    return { version = ctx.version, url = archive.url, sha1 = archive.sha1 }
+    sdk.validate_bundle(ctx.version)
+    return { version = ctx.version }
 end

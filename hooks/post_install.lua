@@ -15,7 +15,11 @@ function PLUGIN:PostInstall(ctx)
     local missing = sdk.missing(root, requested)
     if #missing > 0 then
         log.info("installing " .. table.concat(missing, ", "))
-        sdk.install_packages(root, missing)
+        local ok, err = pcall(sdk.install_packages, root, missing)
+        if not ok then
+            sdk.abandon(claim)
+            error(err, 0)
+        end
     end
     sdk.release(root, claim)
 end

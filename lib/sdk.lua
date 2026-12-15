@@ -17,6 +17,13 @@ local M = {}
 M.repository = "https://dl.google.com/android/repository/"
 M.cmdline_tools_version = "23.0"
 
+-- math.random may start alike in every process, so a fresh table's address,
+-- which differs between processes, keeps two names apart.
+function M.unique()
+    local address = tostring({}):match("(%x+)$") or ""
+    return tostring(os.time()) .. "-" .. address .. "-" .. tostring(math.random(100000, 999999))
+end
+
 -- Exact archives and SHA-1 digests published by Google in repository2-3.xml
 -- for cmdline-tools;23.0 (Google publishes SHA-1 alone). Windows ARM64 uses
 -- the Windows x64 archive, which runs under emulation; Linux has x86-64 alone.
@@ -162,7 +169,7 @@ function M.ensure_cmdline_tools(root)
     file.mkdir(cache_dir)
     local cached_zip = file.join_path(cache_dir, archive.name)
     if not (file.exists(cached_zip) and pcall(checksum.verify, cached_zip, "sha1:" .. archive.sha1)) then
-        local partial = cached_zip .. "." .. tostring(os.time()) .. tostring(math.random(100000, 999999))
+        local partial = cached_zip .. "." .. M.unique()
         log.info("downloading Android command-line tools " .. M.cmdline_tools_version)
         http.download_file({ url = M.repository .. archive.name }, partial)
         checksum.verify(partial, "sha1:" .. archive.sha1)
@@ -174,7 +181,7 @@ function M.ensure_cmdline_tools(root)
 
     local parent = file.join_path(root, "cmdline-tools")
     file.mkdir(parent)
-    local staging = file.join_path(parent, ".tmp-" .. tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999)))
+    local staging = file.join_path(parent, ".tmp-" .. M.unique())
     archiver.decompress(cached_zip, staging, { strip_components = 1 })
     if not file.exists(file.join_path(staging, "bin")) then
         file.remove(staging, { recursive = true })
@@ -254,7 +261,7 @@ end
 
 local function mark_key(options, list)
     local owner = options and options.owner
-    if owner ~= nil then
+    if owner ~= nil and owner ~= "" then
         if type(owner) ~= "string" or not owner:match("^[%w%._%-]+$") or owner:find("..", 1, true) then
             error('the android-sdk "owner" option takes a name of letters, digits, ".", "-" or "_"', 0)
         end
@@ -275,19 +282,23 @@ local function mark_key(options, list)
     return string.format("list-%08x", hash), false
 end
 
+-- A mark's lines are the packages its entry names, and, after a "-", those it
+-- dropped that a failed removal left in the bundle.
 local function read_mark(path)
     local handle = io.open(path, "r")
     if not handle then
-        return nil
+        return nil, nil
     end
-    local result = {}
+    local named, pending = {}, {}
     for line in handle:lines() do
-        if line ~= "" then
-            table.insert(result, line)
+        if line:sub(1, 1) == "-" then
+            table.insert(pending, line:sub(2))
+        elseif line ~= "" then
+            table.insert(named, line)
         end
     end
     handle:close()
-    return result
+    return named, pending
 end
 
 local function as_set(list)
@@ -315,7 +326,8 @@ end
 
 function M.marked(root, options, list)
     local key = mark_key(options, list)
-    return same(read_mark(file.join_path(marks_dir(root), key)), list)
+    local named = read_mark(file.join_path(marks_dir(root), key))
+    return named ~= nil and same(named, list)
 end
 
 local function marked_by_others(root, key)
@@ -327,7 +339,7 @@ local function marked_by_others(root, key)
     for _, entry in ipairs(file.list(dir)) do
         local base = entry:match("([^/\\]+)$")
         if base and base ~= key and (base:match("^owner%-") or base:match("^list%-")) then
-            for package in pairs(as_set(read_mark(file.join_path(dir, base)))) do
+            for package in pairs(as_set((read_mark(file.join_path(dir, base))))) do
                 result[package] = true
             end
         end
@@ -335,13 +347,34 @@ local function marked_by_others(root, key)
     return result
 end
 
-local function write_mark(path, list)
-    local partial = path .. ".tmp-" .. tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
+local function write_mark(path, named, pending)
+    local partial = file.join_path(path:match("^(.*)[/\\]"), ".tmp-" .. M.unique())
     local handle = assert(io.open(partial, "w"))
-    handle:write(table.concat(list, "\n"), "\n")
+    for _, package in ipairs(named) do
+        handle:write(package, "\n")
+    end
+    for _, package in ipairs(pending or {}) do
+        handle:write("-", package, "\n")
+    end
     handle:close()
-    os.remove(path)
-    assert(os.rename(partial, path))
+    -- Windows' rename refuses an existing target, which POSIX replaces atomically.
+    if not os.rename(partial, path) then
+        os.remove(path)
+        assert(os.rename(partial, path))
+    end
+end
+
+local function union(...)
+    local result, seen = {}, {}
+    for _, part in ipairs({ ... }) do
+        for _, package in ipairs(part) do
+            if not seen[package] then
+                seen[package] = true
+                table.insert(result, package)
+            end
+        end
+    end
+    return result
 end
 
 -- Marks the earlier and the new packages together before installing, so that
@@ -351,19 +384,17 @@ function M.claim(root, options, list)
     local key, owned = mark_key(options, list)
     local dir = marks_dir(root)
     local path = file.join_path(dir, key)
-    local earlier = read_mark(path)
-    local both, seen = {}, {}
-    for _, part in ipairs({ earlier or {}, list }) do
-        for _, package in ipairs(part) do
-            if not seen[package] then
-                seen[package] = true
-                table.insert(both, package)
-            end
-        end
-    end
+    local earlier, pending = read_mark(path)
     file.mkdir(dir)
-    write_mark(path, both)
-    return { key = key, path = path, owned = owned, earlier = earlier, list = list }
+    write_mark(path, union(earlier or {}, list), pending)
+    return { key = key, path = path, owned = owned, earlier = earlier, pending = pending or {}, list = list }
+end
+
+-- An entry without an owner whose first install failed leaves no mark.
+function M.abandon(claim)
+    if not claim.owned and not claim.earlier then
+        os.remove(claim.path)
+    end
 end
 
 local function remove_empty_folders(root, package)
@@ -382,9 +413,15 @@ local function remove_empty_folders(root, package)
     end
 end
 
+-- A failed removal may leave a package's folder without its package.xml, so
+-- the folder alone says whether anything is left to remove.
+local function present(root, package)
+    return package:match("^[%w%._;%-]+$") and not package:find("..", 1, true) and file.exists(M.package_dir(root, package))
+end
+
 function M.release(root, claim)
-    write_mark(claim.path, claim.list)
     if not claim.owned or not claim.earlier then
+        write_mark(claim.path, claim.list)
         return
     end
     local keep = as_set(claim.list)
@@ -392,27 +429,31 @@ function M.release(root, claim)
         keep[package] = true
     end
     local obsolete = {}
-    for _, package in ipairs(claim.earlier) do
-        if
-            not keep[package]
-            and package:match("^[%w%._;%-]+$")
-            and not package:find("..", 1, true)
-            and file.exists(file.join_path(M.package_dir(root, package), "package.xml"))
-        then
+    for _, package in ipairs(union(claim.earlier, claim.pending)) do
+        if not keep[package] and present(root, package) then
             table.insert(obsolete, package)
         end
     end
-    if #obsolete == 0 then
-        return
+    if #obsolete > 0 then
+        log.info("removing " .. table.concat(obsolete, ", "))
+        local ok, err = pcall(M.remove_packages, root, obsolete)
+        if not ok then
+            log.warn("android sdk remove failed: " .. tostring(err))
+        end
+        for _, package in ipairs(obsolete) do
+            pcall(remove_empty_folders, root, package)
+        end
     end
-    log.info("removing " .. table.concat(obsolete, ", "))
-    local ok, err = pcall(M.remove_packages, root, obsolete)
-    if not ok then
-        log.warn("could not remove " .. table.concat(obsolete, ", ") .. ": " .. tostring(err))
-    end
+    local left = {}
     for _, package in ipairs(obsolete) do
-        pcall(remove_empty_folders, root, package)
+        if present(root, package) then
+            table.insert(left, package)
+        end
     end
+    if #left > 0 then
+        log.warn("could not remove " .. table.concat(left, ", ") .. "; the next install of this owner tries again")
+    end
+    write_mark(claim.path, claim.list, left)
 end
 
 -- A path with forward slashes, which Gradle, CMake and Java take on every

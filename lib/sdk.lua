@@ -210,6 +210,7 @@ local function android(root, command, list)
     for _, name in ipairs({ "android.exe", "android.bat" }) do
         if RUNTIME.osType == "windows" and file.exists(file.join_path(bin, name)) then
             program = file.join_path(bin, name)
+            break
         end
     end
     local arguments = { "--no-metrics", "--sdk=" .. root, "sdk", command }
@@ -424,8 +425,10 @@ local function remove_empty_folders(root, package)
         for index = 1, depth do
             folder = file.join_path(folder, parts[index])
         end
-        if file.exists(folder) and #file.list(folder) == 0 then
-            file.remove(folder, { recursive = true })
+        -- os.remove removes a folder only while it is empty, in one step, on
+        -- macOS and Linux; on Windows it removes none and leaves it in place.
+        if file.exists(folder) and not os.remove(folder) then
+            return
         end
     end
 end

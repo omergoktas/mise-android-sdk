@@ -13,9 +13,13 @@ function PLUGIN:MiseInstallSatisfied(ctx)
             reason = "command-line tools " .. sdk.cmdline_tools_version .. " are not installed",
         }
     end
-    local missing = sdk.missing(ctx.path, sdk.requested(ctx.options))
+    local requested = sdk.requested(ctx.options)
+    local missing = sdk.missing(ctx.path, requested)
     if #missing > 0 then
         return { satisfied = false, reason = "missing " .. table.concat(missing, ", ") }
+    end
+    if not sdk.marked(ctx.path, ctx.options, requested) then
+        return { satisfied = false, reason = "the packages this entry names have changed" }
     end
     return { satisfied = true }
 end

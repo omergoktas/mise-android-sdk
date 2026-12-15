@@ -10,9 +10,12 @@ function PLUGIN:PostInstall(ctx)
     local sdk = require("sdk")
     local root = ctx.rootPath
     sdk.ensure_cmdline_tools(root)
-    local missing = sdk.missing(root, sdk.requested(ctx.options))
+    local requested = sdk.requested(ctx.options)
+    local claim = sdk.claim(root, ctx.options, requested)
+    local missing = sdk.missing(root, requested)
     if #missing > 0 then
         log.info("installing " .. table.concat(missing, ", "))
         sdk.install_packages(root, missing)
     end
+    sdk.release(root, claim)
 end

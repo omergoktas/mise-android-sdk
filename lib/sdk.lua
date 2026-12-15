@@ -197,6 +197,21 @@ local function exec(program, arguments)
     return cmd.exec(arguments[#arguments], { shell = shell })
 end
 
+local function android(root, command, list)
+    local bin = file.join_path(M.tools_dir(root), "bin")
+    local program = file.join_path(bin, "android")
+    for _, name in ipairs({ "android.exe", "android.bat" }) do
+        if RUNTIME.osType == "windows" and file.exists(file.join_path(bin, name)) then
+            program = file.join_path(bin, name)
+        end
+    end
+    local arguments = { "--no-metrics", "--sdk=" .. root, "sdk", command }
+    for _, package in ipairs(list) do
+        table.insert(arguments, package)
+    end
+    exec(program, arguments)
+end
+
 -- Installs packages into the SDK with the android program of Google's
 -- command-line tools, which accepts licenses automatically and runs with
 -- --no-metrics. Verifies package.xml afterwards since android may exit 0 on an
@@ -222,21 +237,181 @@ function M.install_packages(root, list)
         end
     end
 
-    local bin = file.join_path(M.tools_dir(root), "bin")
-    local program = file.join_path(bin, "android")
-    for _, name in ipairs({ "android.exe", "android.bat" }) do
-        if RUNTIME.osType == "windows" and file.exists(file.join_path(bin, name)) then
-            program = file.join_path(bin, name)
-        end
-    end
-    local arguments = { "--no-metrics", "--sdk=" .. root, "sdk", "install" }
-    for _, package in ipairs(list) do
-        table.insert(arguments, package)
-    end
-    exec(program, arguments)
+    android(root, "install", list)
     local still = M.missing(root, list)
     if #still > 0 then
         error("android did not install " .. table.concat(still, ", ") .. " into " .. root, 0)
+    end
+end
+
+function M.remove_packages(root, list)
+    android(root, "remove", list)
+end
+
+local function marks_dir(root)
+    return file.join_path(root, ".mise-android-sdk")
+end
+
+local function mark_key(options, list)
+    local owner = options and options.owner
+    if owner ~= nil then
+        if type(owner) ~= "string" or not owner:match("^[%w%._%-]+$") or owner:find("..", 1, true) then
+            error('the android-sdk "owner" option takes a name of letters, digits, ".", "-" or "_"', 0)
+        end
+        return "owner-" .. owner, true
+    end
+    local sorted = {}
+    for _, package in ipairs(list) do
+        table.insert(sorted, package)
+    end
+    table.sort(sorted)
+    local hash = 5381
+    for index = 1, #sorted do
+        for position = 1, #sorted[index] do
+            hash = (hash * 33 + sorted[index]:byte(position)) % 4294967296
+        end
+        hash = (hash * 33 + 10) % 4294967296
+    end
+    return string.format("list-%08x", hash), false
+end
+
+local function read_mark(path)
+    local handle = io.open(path, "r")
+    if not handle then
+        return nil
+    end
+    local result = {}
+    for line in handle:lines() do
+        if line ~= "" then
+            table.insert(result, line)
+        end
+    end
+    handle:close()
+    return result
+end
+
+local function as_set(list)
+    local result = {}
+    for _, package in ipairs(list or {}) do
+        result[package] = true
+    end
+    return result
+end
+
+local function same(a, b)
+    local set_a, set_b = as_set(a), as_set(b)
+    for package in pairs(set_a) do
+        if not set_b[package] then
+            return false
+        end
+    end
+    for package in pairs(set_b) do
+        if not set_a[package] then
+            return false
+        end
+    end
+    return true
+end
+
+function M.marked(root, options, list)
+    local key = mark_key(options, list)
+    return same(read_mark(file.join_path(marks_dir(root), key)), list)
+end
+
+local function marked_by_others(root, key)
+    local result = {}
+    local dir = marks_dir(root)
+    if not file.exists(dir) then
+        return result
+    end
+    for _, entry in ipairs(file.list(dir)) do
+        local base = entry:match("([^/\\]+)$")
+        if base and base ~= key and (base:match("^owner%-") or base:match("^list%-")) then
+            for package in pairs(as_set(read_mark(file.join_path(dir, base)))) do
+                result[package] = true
+            end
+        end
+    end
+    return result
+end
+
+local function write_mark(path, list)
+    local partial = path .. ".tmp-" .. tostring(os.time()) .. "-" .. tostring(math.random(100000, 999999))
+    local handle = assert(io.open(partial, "w"))
+    handle:write(table.concat(list, "\n"), "\n")
+    handle:close()
+    os.remove(path)
+    assert(os.rename(partial, path))
+end
+
+-- Marks the earlier and the new packages together before installing, so that
+-- another entry's concurrent removal sees both, and a failed install drops
+-- nothing; release narrows the mark to the new packages.
+function M.claim(root, options, list)
+    local key, owned = mark_key(options, list)
+    local dir = marks_dir(root)
+    local path = file.join_path(dir, key)
+    local earlier = read_mark(path)
+    local both, seen = {}, {}
+    for _, part in ipairs({ earlier or {}, list }) do
+        for _, package in ipairs(part) do
+            if not seen[package] then
+                seen[package] = true
+                table.insert(both, package)
+            end
+        end
+    end
+    file.mkdir(dir)
+    write_mark(path, both)
+    return { key = key, path = path, owned = owned, earlier = earlier, list = list }
+end
+
+local function remove_empty_folders(root, package)
+    local parts = {}
+    for part in package:gmatch("[^;]+") do
+        table.insert(parts, part)
+    end
+    for depth = #parts, 1, -1 do
+        local folder = root
+        for index = 1, depth do
+            folder = file.join_path(folder, parts[index])
+        end
+        if file.exists(folder) and #file.list(folder) == 0 then
+            file.remove(folder, { recursive = true })
+        end
+    end
+end
+
+function M.release(root, claim)
+    write_mark(claim.path, claim.list)
+    if not claim.owned or not claim.earlier then
+        return
+    end
+    local keep = as_set(claim.list)
+    for package in pairs(marked_by_others(root, claim.key)) do
+        keep[package] = true
+    end
+    local obsolete = {}
+    for _, package in ipairs(claim.earlier) do
+        if
+            not keep[package]
+            and package:match("^[%w%._;%-]+$")
+            and not package:find("..", 1, true)
+            and file.exists(file.join_path(M.package_dir(root, package), "package.xml"))
+        then
+            table.insert(obsolete, package)
+        end
+    end
+    if #obsolete == 0 then
+        return
+    end
+    log.info("removing " .. table.concat(obsolete, ", "))
+    local ok, err = pcall(M.remove_packages, root, obsolete)
+    if not ok then
+        log.warn("could not remove " .. table.concat(obsolete, ", ") .. ": " .. tostring(err))
+    end
+    for _, package in ipairs(obsolete) do
+        pcall(remove_empty_folders, root, package)
     end
 end
 

@@ -330,6 +330,23 @@ function M.marked(root, options, list)
     return named ~= nil and same(named, list)
 end
 
+M.retry_after = 3600
+
+-- After a repair mise checks again and fails the install when the check still
+-- fails, so a failed retry, which rewrites the mark, must pass it for an hour.
+function M.due_removals(root, options, list)
+    local path = file.join_path(marks_dir(root), (mark_key(options, list)))
+    local _, pending = read_mark(path)
+    local stat = file.stat(path)
+    if not pending or #pending == 0 or not stat or not stat.modified then
+        return {}
+    end
+    if os.time() - stat.modified < M.retry_after then
+        return {}
+    end
+    return pending
+end
+
 local function marked_by_others(root, key)
     local result = {}
     local dir = marks_dir(root)
@@ -451,7 +468,7 @@ function M.release(root, claim)
         end
     end
     if #left > 0 then
-        log.warn("could not remove " .. table.concat(left, ", ") .. "; the next install of this owner tries again")
+        log.warn("could not remove " .. table.concat(left, ", ") .. "; an install check of this owner tries again in an hour or more")
     end
     write_mark(claim.path, claim.list, left)
 end

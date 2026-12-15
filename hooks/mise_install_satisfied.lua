@@ -21,5 +21,9 @@ function PLUGIN:MiseInstallSatisfied(ctx)
     if not sdk.marked(ctx.path, ctx.options, requested) then
         return { satisfied = false, reason = "the packages this entry names have changed" }
     end
+    local due = sdk.due_removals(ctx.path, ctx.options, requested)
+    if #due > 0 then
+        return { satisfied = false, reason = "retrying the removal of " .. table.concat(due, ", ") }
+    end
     return { satisfied = true }
 end

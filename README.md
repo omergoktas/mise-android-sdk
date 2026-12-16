@@ -37,7 +37,8 @@ The tool fits a task's own `tools` as well as `[tools]`. Because every configura
 ## How It Installs
 
 - **Command-line tools:** the plugin embeds a pinned version of Google's command-line tools (`23.0`) with the exact archive URLs and SHA-1 digests from `repository2-3.xml`, installs it into `<bundle>/cmdline-tools/<ver>`, and automatically removes older `cmdline-tools/<old-ver>` folders when the plugin updates its pin without disturbing installed SDK packages.
-- **SDK packages:** the command-line tools' `android` program installs missing packages with `android --no-metrics --sdk=<bundle> sdk install <packages>`, accepting licenses automatically.
+- **SDK packages:** the command-line tools' `android` program installs missing packages with `android --no-metrics --sdk=<bundle> sdk install <packages>` (with `BAZEL_TEST=1` set for `android` alone to suppress its background update banner), accepting licenses automatically.
+- **Launcher:** writes a small `launcher/android` (`launcher/android.cmd` on Windows) wrapper that runs `cmdline-tools/<ver>/bin/android` with `BAZEL_TEST=1`, suppressing Android CLI's background update notice on direct CLI calls without polluting the wider environment; explicit `android update` still works.
 - **Repair:** whenever mise checks whether the bundle satisfies a config, the plugin verifies the pinned command-line tools and every requested package's `package.xml` from disk with no network. Anything missing is added in place. `mise uninstall android-sdk@<bundle>` removes the whole bundle.
 - **Removal:** the plugin keeps a mark for each entry in `<bundle>/.mise-android-sdk/`, the packages it names. When an entry with an `owner` names other packages than its mark, the plugin installs what is new, then removes with `android sdk remove` each package the old mark named and no mark names any more. A package it could not remove, such as one whose files another program holds open on Windows, stays in the mark as pending, and the first install check of that owner an hour or more later tries again; a retry that fails waits another hour, and never fails the install. An entry without an `owner` never removes anything, and its mark keeps its packages for good, unless its first install failed, which leaves no mark. A package no mark ever named, such as one Gradle installed, is never removed. mise runs this check for `mise install`, `mise exec` and `mise run` of a task whose `tools` name the SDK, never for an activated shell, a shim or `mise env`.
 
@@ -45,7 +46,7 @@ The tool fits a task's own `tools` as well as `[tools]`. Because every configura
 
 - **`ANDROID_SDK_ROOT` and `ANDROID_HOME`:** the bundle directory.
 - **`ANDROID_NDK_ROOT`:** the first `ndk;<version>` package's folder when requested in `packages`.
-- **`PATH`:** `cmdline-tools/<ver>/bin`, plus `platform-tools` and `emulator` when present in the bundle.
+- **`PATH`:** `launcher` (wrapping `android`), `cmdline-tools/<ver>/bin`, plus `platform-tools` and `emulator` when present in the bundle.
 
 All environment paths use forward slashes on every system.
 

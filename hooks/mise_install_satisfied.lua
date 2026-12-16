@@ -13,6 +13,12 @@ function PLUGIN:MiseInstallSatisfied(ctx)
             reason = "command-line tools " .. sdk.cmdline_tools_version .. " are not installed",
         }
     end
+    if not sdk.has_launcher(ctx.path) then
+        return {
+            satisfied = false,
+            reason = "android launcher is missing or out of date",
+        }
+    end
     local requested = sdk.requested(ctx.options)
     local missing = sdk.missing(ctx.path, requested)
     if #missing > 0 then

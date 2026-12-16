@@ -196,28 +196,98 @@ end
 
 -- Runs a program with the arguments given, each passed verbatim without a
 -- shell, using mise 2026.12.2+'s cmd.exec shell option.
-local function exec(program, arguments)
+local function exec(program, arguments, env)
     local shell = { program }
     for index = 1, #arguments - 1 do
         table.insert(shell, arguments[index])
     end
-    return cmd.exec(arguments[#arguments], { shell = shell })
+    local options = { shell = shell }
+    if env then
+        options.env = env
+    end
+    return cmd.exec(arguments[#arguments], options)
+end
+
+local function android_binary_name(root)
+    if RUNTIME.osType == "windows" then
+        local bin = file.join_path(M.tools_dir(root), "bin")
+        for _, name in ipairs({ "android.exe", "android.bat" }) do
+            if file.exists(file.join_path(bin, name)) then
+                return name
+            end
+        end
+    end
+    return "android"
+end
+
+function M.launcher_dir(root)
+    return file.join_path(root, "launcher")
+end
+
+function M.launcher_path(root)
+    return file.join_path(M.launcher_dir(root), RUNTIME.osType == "windows" and "android.cmd" or "android")
+end
+
+-- Expected launcher script for Google's android CLI. Sets BAZEL_TEST=1 for
+-- android alone so Android CLI skips its background update banner without
+-- polluting the wider shell; explicit `android update` still works.
+function M.launcher_content(root)
+    if RUNTIME.osType == "windows" then
+        local name = android_binary_name(root)
+        local call = name:match("%.bat$") and "call " or ""
+        return table.concat({
+            "@echo off",
+            "setlocal",
+            'set "BAZEL_TEST=1"',
+            call .. '"%~dp0..\\cmdline-tools\\' .. M.cmdline_tools_version .. '\\bin\\' .. name .. '" %*',
+            "exit /b %ERRORLEVEL%",
+            "",
+        }, "\r\n")
+    end
+    return table.concat({
+        "#!/bin/sh",
+        'root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
+        'BAZEL_TEST=1 exec "$root/cmdline-tools/' .. M.cmdline_tools_version .. '/bin/android" "$@"',
+        "",
+    }, "\n")
+end
+
+function M.has_launcher(root)
+    local path = M.launcher_path(root)
+    if not file.exists(path) then
+        return false
+    end
+    local ok, content = pcall(file.read, path)
+    return ok and content == M.launcher_content(root)
+end
+
+function M.write_launcher(root)
+    local dir = M.launcher_dir(root)
+    file.mkdir(dir)
+    local target = M.launcher_path(root)
+    local partial = file.join_path(dir, ".tmp-" .. M.unique())
+    local handle, err = io.open(partial, "wb")
+    if not handle then
+        error("cannot write android launcher: " .. tostring(err), 0)
+    end
+    handle:write(M.launcher_content(root))
+    handle:close()
+    if RUNTIME.osType ~= "windows" then
+        cmd.exec(partial, { shell = { "chmod", "755" } })
+    end
+    if not os.rename(partial, target) then
+        os.remove(target)
+        assert(os.rename(partial, target))
+    end
 end
 
 local function android(root, command, list)
-    local bin = file.join_path(M.tools_dir(root), "bin")
-    local program = file.join_path(bin, "android")
-    for _, name in ipairs({ "android.exe", "android.bat" }) do
-        if RUNTIME.osType == "windows" and file.exists(file.join_path(bin, name)) then
-            program = file.join_path(bin, name)
-            break
-        end
-    end
+    local program = file.join_path(M.tools_dir(root), "bin", android_binary_name(root))
     local arguments = { "--no-metrics", "--sdk=" .. root, "sdk", command }
     for _, package in ipairs(list) do
         table.insert(arguments, package)
     end
-    exec(program, arguments)
+    exec(program, arguments, { BAZEL_TEST = "1" })
 end
 
 -- Installs packages into the SDK with the android program of Google's

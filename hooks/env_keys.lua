@@ -21,6 +21,7 @@ function PLUGIN:EnvKeys(ctx)
             break
         end
     end
+    keys[#keys + 1] = { key = "PATH", value = sdk.launcher_dir(ctx.path) }
     keys[#keys + 1] = { key = "PATH", value = file.join_path(sdk.tools_dir(ctx.path), "bin") }
     for _, folder in ipairs({ "platform-tools", "emulator" }) do
         local path = file.join_path(ctx.path, folder)

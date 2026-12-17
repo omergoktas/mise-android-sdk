@@ -2,10 +2,9 @@
 -- SPDX-License-Identifier: MIT
 -- Copyright (c) 2026 Ömer Göktaş
 
--- Pinned command-line tools courier, package resolution, SDK layout, and
+-- Pinned standalone Android CLI, package resolution, SDK layout, and
 -- installation helpers shared by the hooks.
 
-local archiver = require("archiver")
 local checksum = require("checksum")
 local cmd = require("cmd")
 local file = require("file")
@@ -14,8 +13,8 @@ local log = require("log")
 
 local M = {}
 
-M.repository = "https://dl.google.com/android/repository/"
-M.cmdline_tools_version = "23.0"
+M.cli_base_url = "https://dl.google.com/android/cli/"
+M.cli_version = "1.1.17205650"
 
 -- math.random may start alike in every process, so a fresh table's address,
 -- which differs between processes, keeps two names apart.
@@ -24,31 +23,81 @@ function M.unique()
     return tostring(os.time()) .. "-" .. address .. "-" .. tostring(math.random(100000, 999999))
 end
 
--- Exact archives and SHA-1 digests published by Google in repository2-3.xml
--- for cmdline-tools;23.0 (Google publishes SHA-1 alone). Windows ARM64 uses
--- the Windows x64 archive, which runs under emulation; Linux has x86-64 alone.
-local cmdline_tools_archives = {
+-- Exact standalone Android CLI binaries and SHA-256 digests for cli_version.
+-- Google publishes no checksums for these binaries, so each platform's SHA-256
+-- is verified and pinned here. Windows ARM64 uses the Windows x86-64 binary,
+-- which runs under emulation; Linux SDK packages are x86-64 only.
+local cli_binaries = {
     ["linux-amd64"] = {
-        name = "commandlinetools-linux-16111833_latest.zip",
-        sha1 = "e025545c62a8e64c7559119566a569fb1dec5f60",
+        path = "linux_x86_64/android-cli",
+        name = "android-cli",
+        sha256 = "b212fd14721f4d8eb384da72901230546bc67277a211eb1f41ef32f964896981",
     },
     ["darwin-amd64"] = {
-        name = "commandlinetools-mac_x86_64-16111833_latest.zip",
-        sha1 = "112cf9618794a997ff273537d55bee02c22abffe",
+        path = "darwin_x86_64/android-cli",
+        name = "android-cli",
+        sha256 = "09960a7623e002e259445c4fda5c17fa61cec2875f635869b5f225ba61597575",
     },
     ["darwin-arm64"] = {
-        name = "commandlinetools-mac_arm64-16111833_latest.zip",
-        sha1 = "ad03dc49bfacfd52c110b14104ea548b8a07e830",
+        path = "darwin_arm64/android-cli",
+        name = "android-cli",
+        sha256 = "7e0dd284b4f0e61d715d87e33905f77ab9a04a2b2567cf12f0f56a99e48aa9f6",
     },
     ["windows-amd64"] = {
-        name = "commandlinetools-win-16111833_latest.zip",
-        sha1 = "57d04f2d75eb8e8fffc5000a987e5de4b5a63e9d",
+        path = "windows_x86_64/android-cli.exe",
+        name = "android-cli.exe",
+        sha256 = "9ee3c5314655b8b52b4f3599be63a46ba84f8d5aa0f11c768178415c052378f1",
     },
     ["windows-arm64"] = {
-        name = "commandlinetools-win-16111833_latest.zip",
-        sha1 = "57d04f2d75eb8e8fffc5000a987e5de4b5a63e9d",
+        path = "windows_x86_64/android-cli.exe",
+        name = "android-cli.exe",
+        sha256 = "9ee3c5314655b8b52b4f3599be63a46ba84f8d5aa0f11c768178415c052378f1",
     },
 }
+
+local function move_replace(src, dst)
+    if os.rename(src, dst) then
+        return
+    end
+    os.remove(dst)
+    assert(os.rename(src, dst))
+end
+
+local function copy_atomic(src, dst, executable)
+    local reader, rerr = io.open(src, "rb")
+    if not reader then
+        error("cannot read " .. src .. ": " .. tostring(rerr), 0)
+    end
+    local data = reader:read("*a")
+    reader:close()
+
+    local partial = dst .. ".tmp-" .. M.unique()
+    local writer, werr = io.open(partial, "wb")
+    if not writer then
+        error("cannot write " .. partial .. ": " .. tostring(werr), 0)
+    end
+    writer:write(data)
+    writer:close()
+    if executable and RUNTIME.osType ~= "windows" then
+        cmd.exec(partial, { shell = { "chmod", "755" } })
+    end
+    move_replace(partial, dst)
+end
+
+local function write_atomic(target, content, executable)
+    local dir = target:match("^(.*)[/\\]")
+    local partial = file.join_path(dir, ".tmp-" .. M.unique())
+    local handle, err = io.open(partial, "wb")
+    if not handle then
+        error("cannot write " .. target .. ": " .. tostring(err), 0)
+    end
+    handle:write(content)
+    handle:close()
+    if executable and RUNTIME.osType ~= "windows" then
+        cmd.exec(partial, { shell = { "chmod", "755" } })
+    end
+    move_replace(partial, target)
+end
 
 function M.validate_bundle(name)
     if
@@ -120,78 +169,168 @@ function M.missing(root, list)
     return result
 end
 
-function M.tools_dir(root)
-    return file.join_path(root, "cmdline-tools", M.cmdline_tools_version)
+local function current_cli_spec()
+    local key = RUNTIME.osType .. "-" .. RUNTIME.archType
+    return cli_binaries[key], key
 end
 
-function M.has_cmdline_tools(root)
-    return file.exists(file.join_path(M.tools_dir(root), "bin"))
+function M.cli_dir(root)
+    return file.join_path(root, "cli", M.cli_version)
 end
 
-local function prune_old_cmdline_tools(root)
-    local parent = file.join_path(root, "cmdline-tools")
+function M.cli_binary(root)
+    local name = RUNTIME.osType == "windows" and "android-cli.exe" or "android-cli"
+    return file.join_path(M.cli_dir(root), name)
+end
+
+function M.has_cli(root)
+    local spec = current_cli_spec()
+    if not spec then
+        return false
+    end
+    local target = M.cli_binary(root)
+    return file.exists(target) and pcall(checksum.verify, target, "sha256:" .. spec.sha256)
+end
+
+local function prune_old_cli(root)
+    local parent = file.join_path(root, "cli")
     if not file.exists(parent) then
         return
     end
     for _, entry in ipairs(file.list(parent)) do
         local base = entry:match("([^/\\]+)$")
-        if base and base ~= M.cmdline_tools_version then
+        if base and base ~= M.cli_version then
             file.remove(entry, { recursive = true })
         end
     end
 end
 
--- Ensures the pinned internal command-line tools live in
--- <root>/cmdline-tools/<cmdline_tools_version> and removes any older
--- cmdline-tools versions from the bundle.
-function M.ensure_cmdline_tools(root)
+-- Removes legacy cmdline-tools folders extracted directly by 2.x (which lack
+-- package.xml), so an opt-in cmdline-tools;<ver> installs cleanly and bundles
+-- that do not ask for cmdline-tools drop the stale courier copy.
+local function remove_legacy_cmdline_tools(root)
+    local parent = file.join_path(root, "cmdline-tools")
+    if not file.exists(parent) then
+        return
+    end
+    local remaining = 0
+    for _, entry in ipairs(file.list(parent)) do
+        if file.exists(file.join_path(entry, "bin")) and not file.exists(file.join_path(entry, "package.xml")) then
+            file.remove(entry, { recursive = true })
+        else
+            remaining = remaining + 1
+        end
+    end
+    if remaining == 0 then
+        os.remove(parent)
+    end
+end
+
+-- Ensures the pinned standalone Android CLI binary lives in
+-- <root>/cli/<cli_version> with a verified SHA-256 digest and removes any older
+-- cli versions from the bundle.
+function M.ensure_cli(root)
     if RUNTIME.osType == "linux" and RUNTIME.archType ~= "amd64" then
         error(
-            "Google ships Android's command-line tools and SDK packages for Linux only as x86-64 programs, not Linux "
+            "Google ships Android's SDK packages for Linux only as x86-64 programs, not Linux "
                 .. RUNTIME.archType,
             0
         )
     end
 
-    local target = M.tools_dir(root)
-    if M.has_cmdline_tools(root) then
-        prune_old_cmdline_tools(root)
+    local spec, key = current_cli_spec()
+    if not spec then
+        error("Android CLI " .. M.cli_version .. " has no binary for " .. key, 0)
+    end
+
+    remove_legacy_cmdline_tools(root)
+
+    if M.has_cli(root) then
+        prune_old_cli(root)
         return
     end
 
-    local key = RUNTIME.osType .. "-" .. RUNTIME.archType
-    local archive = cmdline_tools_archives[key]
-    if not archive then
-        error("Android command-line tools " .. M.cmdline_tools_version .. " have no archive for " .. key, 0)
-    end
-
-    local cache_dir = file.join_path(RUNTIME.cacheDirPath or root, "cmdline-tools", M.cmdline_tools_version)
+    local cache_dir = file.join_path(RUNTIME.cacheDirPath or root, "cli", M.cli_version, key)
     file.mkdir(cache_dir)
-    local cached_zip = file.join_path(cache_dir, archive.name)
-    if not (file.exists(cached_zip) and pcall(checksum.verify, cached_zip, "sha1:" .. archive.sha1)) then
-        local partial = cached_zip .. "." .. M.unique()
-        log.info("downloading Android command-line tools " .. M.cmdline_tools_version)
-        http.download_file({ url = M.repository .. archive.name }, partial)
-        checksum.verify(partial, "sha1:" .. archive.sha1)
-        if file.exists(cached_zip) then
-            file.remove(cached_zip)
+    local cached = file.join_path(cache_dir, spec.name)
+    if not (file.exists(cached) and pcall(checksum.verify, cached, "sha256:" .. spec.sha256)) then
+        local url = M.cli_base_url .. M.cli_version .. "/" .. spec.path
+        local partial = cached .. ".tmp-" .. M.unique()
+        log.info("downloading Android CLI " .. M.cli_version)
+        local ok_dl, err_dl = pcall(http.download_file, { url = url }, partial)
+        if not ok_dl then
+            os.remove(partial)
+            error("failed to download " .. url .. ": " .. tostring(err_dl), 0)
         end
-        file.move(partial, cached_zip)
+        local ok_sum, err_sum = pcall(checksum.verify, partial, "sha256:" .. spec.sha256)
+        if not ok_sum then
+            os.remove(partial)
+            error("SHA-256 verification failed for Android CLI " .. M.cli_version .. ": " .. tostring(err_sum), 0)
+        end
+        move_replace(partial, cached)
     end
 
+    file.mkdir(M.cli_dir(root))
+    copy_atomic(cached, M.cli_binary(root), true)
+    prune_old_cli(root)
+end
+
+local function compare_versions_desc(a, b)
+    local function parts(s)
+        local t = {}
+        for piece in s:gmatch("[^%.%-]+") do
+            table.insert(t, tonumber(piece) or piece)
+        end
+        return t
+    end
+    local pa, pb = parts(a), parts(b)
+    for index = 1, math.max(#pa, #pb) do
+        local va, vb = pa[index], pb[index]
+        if va ~= vb then
+            if va == nil then
+                return false
+            end
+            if vb == nil then
+                return true
+            end
+            if type(va) == "number" and type(vb) == "number" then
+                return va > vb
+            end
+            return tostring(va) > tostring(vb)
+        end
+    end
+    return a > b
+end
+
+-- Returns the bin folder of an opted-in cmdline-tools;<ver> package, preferring
+-- a version named in requested packages and falling back to the newest
+-- installed cmdline-tools folder in the bundle.
+function M.cmdline_tools_bin(root, requested)
+    for _, package in ipairs(requested or {}) do
+        local version = package:match("^cmdline%-tools;(.+)$")
+        if version then
+            local bin = file.join_path(root, "cmdline-tools", version, "bin")
+            if file.exists(bin) then
+                return bin
+            end
+        end
+    end
     local parent = file.join_path(root, "cmdline-tools")
-    file.mkdir(parent)
-    local staging = file.join_path(parent, ".tmp-" .. M.unique())
-    archiver.decompress(cached_zip, staging, { strip_components = 1 })
-    if not file.exists(file.join_path(staging, "bin")) then
-        file.remove(staging, { recursive = true })
-        error("the command-line tools' archive held no bin folder", 0)
+    if not file.exists(parent) then
+        return nil
     end
-    if file.exists(target) then
-        file.remove(target, { recursive = true })
+    local versions = {}
+    for _, entry in ipairs(file.list(parent)) do
+        local base = entry:match("([^/\\]+)$")
+        if base and file.exists(file.join_path(entry, "bin")) then
+            table.insert(versions, base)
+        end
     end
-    file.move(staging, target)
-    prune_old_cmdline_tools(root)
+    if #versions == 0 then
+        return nil
+    end
+    table.sort(versions, compare_versions_desc)
+    return file.join_path(parent, versions[1], "bin")
 end
 
 -- Runs a program with the arguments given, each passed verbatim without a
@@ -208,81 +347,111 @@ local function exec(program, arguments, env)
     return cmd.exec(arguments[#arguments], options)
 end
 
-local function android_binary_name(root)
-    if RUNTIME.osType == "windows" then
-        local bin = file.join_path(M.tools_dir(root), "bin")
-        for _, name in ipairs({ "android.exe", "android.bat" }) do
-            if file.exists(file.join_path(bin, name)) then
-                return name
-            end
-        end
-    end
-    return "android"
-end
-
 function M.launcher_dir(root)
     return file.join_path(root, "launcher")
 end
 
-function M.launcher_path(root)
-    return file.join_path(M.launcher_dir(root), RUNTIME.osType == "windows" and "android.cmd" or "android")
-end
+local UPDATE_REFUSED =
+    "android-cli is pinned by mise-android-sdk; update the plugin instead of running 'android update'"
 
--- Expected launcher script for Google's android CLI. Sets BAZEL_TEST=1 for
--- android alone so Android CLI skips its background update banner without
--- polluting the wider shell; explicit `android update` still works.
-function M.launcher_content(root)
-    if RUNTIME.osType == "windows" then
-        local name = android_binary_name(root)
-        local call = name:match("%.bat$") and "call " or ""
-        return table.concat({
-            "@echo off",
-            "setlocal",
-            'set "BAZEL_TEST=1"',
-            call .. '"%~dp0..\\cmdline-tools\\' .. M.cmdline_tools_version .. '\\bin\\' .. name .. '" %*',
-            "exit /b %ERRORLEVEL%",
-            "",
-        }, "\r\n")
-    end
+local function posix_launcher_content(binary_name)
     return table.concat({
         "#!/bin/sh",
+        "skip=0",
+        'for arg in "$@"; do',
+        '    if [ "$skip" -eq 1 ]; then',
+        "        skip=0",
+        "        continue",
+        "    fi",
+        '    case "$arg" in',
+        "        --) break ;;",
+        "        --sdk) skip=1 ;;",
+        "        -*) ;;",
+        "        update)",
+        '            echo "' .. UPDATE_REFUSED .. '" >&2',
+        "            exit 1",
+        "            ;;",
+        "        *) break ;;",
+        "    esac",
+        "done",
         'root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
-        'BAZEL_TEST=1 exec "$root/cmdline-tools/' .. M.cmdline_tools_version .. '/bin/android" "$@"',
+        'BAZEL_TEST=1 exec "$root/cli/' .. M.cli_version .. "/" .. binary_name .. '" "$@"',
         "",
     }, "\n")
 end
 
-function M.has_launcher(root)
-    local path = M.launcher_path(root)
-    if not file.exists(path) then
-        return false
+local function windows_launcher_content()
+    return table.concat({
+        "@echo off",
+        "setlocal EnableExtensions EnableDelayedExpansion",
+        ":check",
+        'set "arg=%~1"',
+        "if not defined arg goto :run",
+        'if "!arg!"=="--" goto :run',
+        'if /i "!arg!"=="--sdk" (',
+        "    shift /1",
+        "    shift /1",
+        "    goto :check",
+        ")",
+        'if /i "!arg!"=="update" (',
+        "    >&2 echo " .. UPDATE_REFUSED,
+        "    exit /b 1",
+        ")",
+        'if "!arg:~0,1!"=="-" (',
+        "    shift /1",
+        "    goto :check",
+        ")",
+        ":run",
+        "endlocal",
+        "setlocal",
+        'set "BAZEL_TEST=1"',
+        '"%~dp0..\\cli\\' .. M.cli_version .. '\\android-cli.exe" %*',
+        "exit /b %ERRORLEVEL%",
+        "",
+    }, "\r\n")
+end
+
+-- On macOS and Linux, writes launcher/android. On Windows, writes both
+-- launcher/android.cmd (for cmd.exe, PowerShell, niubash, and mise shims) and
+-- launcher/android (for Git Bash / MSYS2, which skips .cmd when an .exe exists
+-- later on PATH).
+function M.launcher_specs()
+    if RUNTIME.osType == "windows" then
+        return {
+            { name = "android.cmd", content = windows_launcher_content(), executable = false },
+            { name = "android", content = posix_launcher_content("android-cli.exe"), executable = false },
+        }
     end
-    local ok, content = pcall(file.read, path)
-    return ok and content == M.launcher_content(root)
+    return {
+        { name = "android", content = posix_launcher_content("android-cli"), executable = true },
+    }
+end
+
+function M.has_launcher(root)
+    local dir = M.launcher_dir(root)
+    for _, spec in ipairs(M.launcher_specs()) do
+        local path = file.join_path(dir, spec.name)
+        if not file.exists(path) then
+            return false
+        end
+        local ok, content = pcall(file.read, path)
+        if not ok or content ~= spec.content then
+            return false
+        end
+    end
+    return true
 end
 
 function M.write_launcher(root)
     local dir = M.launcher_dir(root)
     file.mkdir(dir)
-    local target = M.launcher_path(root)
-    local partial = file.join_path(dir, ".tmp-" .. M.unique())
-    local handle, err = io.open(partial, "wb")
-    if not handle then
-        error("cannot write android launcher: " .. tostring(err), 0)
-    end
-    handle:write(M.launcher_content(root))
-    handle:close()
-    if RUNTIME.osType ~= "windows" then
-        cmd.exec(partial, { shell = { "chmod", "755" } })
-    end
-    if not os.rename(partial, target) then
-        os.remove(target)
-        assert(os.rename(partial, target))
+    for _, spec in ipairs(M.launcher_specs()) do
+        write_atomic(file.join_path(dir, spec.name), spec.content, spec.executable)
     end
 end
 
 local function android(root, command, list)
-    local program = file.join_path(M.tools_dir(root), "bin", android_binary_name(root))
+    local program = M.cli_binary(root)
     local arguments = { "--no-metrics", "--sdk=" .. root, "sdk", command }
     for _, package in ipairs(list) do
         table.insert(arguments, package)
@@ -290,10 +459,9 @@ local function android(root, command, list)
     exec(program, arguments, { BAZEL_TEST = "1" })
 end
 
--- Installs packages into the SDK with the android program of Google's
--- command-line tools, which accepts licenses automatically and runs with
--- --no-metrics. Verifies package.xml afterwards since android may exit 0 on an
--- unknown package.
+-- Installs packages into the SDK with the pinned standalone Android CLI, which
+-- accepts licenses automatically and runs with --no-metrics. Verifies
+-- package.xml afterwards since android may exit 0 on an unknown package.
 function M.install_packages(root, list)
     if RUNTIME.osType == "linux" and RUNTIME.archType ~= "amd64" then
         error(
@@ -445,11 +613,7 @@ local function write_mark(path, named, pending)
         handle:write("-", package, "\n")
     end
     handle:close()
-    -- Windows' rename refuses an existing target, which POSIX replaces atomically.
-    if not os.rename(partial, path) then
-        os.remove(path)
-        assert(os.rename(partial, path))
-    end
+    move_replace(partial, path)
 end
 
 local function union(...)

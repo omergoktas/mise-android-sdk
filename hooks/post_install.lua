@@ -2,14 +2,14 @@
 -- SPDX-License-Identifier: MIT
 -- Copyright (c) 2026 Ömer Göktaş
 
--- Ensures the pinned command-line tools are installed in the bundle (removing
--- any older courier version) and installs every package requested in
--- options.packages that the bundle currently lacks.
+-- Ensures the pinned standalone Android CLI and launcher are installed in the
+-- bundle (removing any older CLI version) and installs every package requested
+-- in options.packages that the bundle currently lacks.
 function PLUGIN:PostInstall(ctx)
     local log = require("log")
     local sdk = require("sdk")
     local root = ctx.rootPath
-    sdk.ensure_cmdline_tools(root)
+    sdk.ensure_cli(root)
     sdk.write_launcher(root)
     local requested = sdk.requested(ctx.options)
     local claim = sdk.claim(root, ctx.options, requested)

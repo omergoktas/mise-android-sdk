@@ -4,8 +4,8 @@
 
 -- Exports the bundle directory as ANDROID_SDK_ROOT and ANDROID_HOME, the
 -- requested NDK as ANDROID_NDK_ROOT (all with forward slashes), and puts the
--- command-line tools' bin directory plus existing platform-tools and emulator
--- directories on PATH.
+-- android launcher plus any installed cmdline-tools, platform-tools and
+-- emulator directories on PATH.
 function PLUGIN:EnvKeys(ctx)
     local file = require("file")
     local sdk = require("sdk")
@@ -15,14 +15,18 @@ function PLUGIN:EnvKeys(ctx)
         { key = "ANDROID_HOME", value = root },
     }
     local ok, packages = pcall(sdk.requested, ctx.options)
-    for _, package in ipairs(ok and packages or {}) do
+    local requested = ok and packages or {}
+    for _, package in ipairs(requested) do
         if package:match("^ndk;") then
             keys[#keys + 1] = { key = "ANDROID_NDK_ROOT", value = sdk.plain(sdk.package_dir(ctx.path, package)) }
             break
         end
     end
     keys[#keys + 1] = { key = "PATH", value = sdk.launcher_dir(ctx.path) }
-    keys[#keys + 1] = { key = "PATH", value = file.join_path(sdk.tools_dir(ctx.path), "bin") }
+    local cmdline_bin = sdk.cmdline_tools_bin(ctx.path, requested)
+    if cmdline_bin then
+        keys[#keys + 1] = { key = "PATH", value = cmdline_bin }
+    end
     for _, folder in ipairs({ "platform-tools", "emulator" }) do
         local path = file.join_path(ctx.path, folder)
         if file.exists(path) then

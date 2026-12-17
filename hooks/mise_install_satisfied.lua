@@ -2,15 +2,16 @@
 -- SPDX-License-Identifier: MIT
 -- Copyright (c) 2026 Ömer Göktaş
 
--- Reports whether the bundle holds the pinned command-line tools and every
--- package requested in options.packages, from disk alone with no network. When
--- not, mise runs PostInstall again on the same bundle to add only what lacks.
+-- Reports whether the bundle holds the pinned standalone Android CLI (with
+-- intact SHA-256), its launcher, and every package requested in
+-- options.packages, from disk alone with no network. When not, mise runs
+-- PostInstall again on the same bundle to repair or add only what lacks.
 function PLUGIN:MiseInstallSatisfied(ctx)
     local sdk = require("sdk")
-    if not sdk.has_cmdline_tools(ctx.path) then
+    if not sdk.has_cli(ctx.path) then
         return {
             satisfied = false,
-            reason = "command-line tools " .. sdk.cmdline_tools_version .. " are not installed",
+            reason = "Android CLI " .. sdk.cli_version .. " is missing or modified",
         }
     end
     if not sdk.has_launcher(ctx.path) then

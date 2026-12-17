@@ -212,7 +212,10 @@ local function prune_old_cli(root)
     for _, entry in ipairs(file.list(parent)) do
         local base = entry:match("([^/\\]+)$")
         if base and base ~= M.cli_version then
-            file.remove(entry, { recursive = true })
+            local ok, err = pcall(file.remove, entry, { recursive = true })
+            if not ok then
+                log.warn("could not remove " .. entry .. ": " .. tostring(err) .. "; a later install tries again")
+            end
         end
     end
 end
@@ -228,7 +231,11 @@ local function remove_legacy_cmdline_tools(root)
     local remaining = 0
     for _, entry in ipairs(file.list(parent)) do
         if file.exists(file.join_path(entry, "bin")) and not file.exists(file.join_path(entry, "package.xml")) then
-            file.remove(entry, { recursive = true })
+            local ok, err = pcall(file.remove, entry, { recursive = true })
+            if not ok then
+                log.warn("could not remove the legacy " .. entry .. ": " .. tostring(err) .. "; remove it by hand")
+                remaining = remaining + 1
+            end
         else
             remaining = remaining + 1
         end
@@ -281,7 +288,18 @@ function M.ensure_cli(root)
             os.remove(partial)
             error("SHA-256 verification failed for Android CLI " .. M.cli_version .. ": " .. tostring(err_sum), 0)
         end
-        move_replace(partial, cached)
+        -- Windows refuses to replace a cached copy another install has open.
+        if not os.rename(partial, cached) then
+            if not (file.exists(cached) and pcall(checksum.verify, cached, "sha256:" .. spec.sha256)) then
+                os.remove(cached)
+                local moved, why = os.rename(partial, cached)
+                if not moved then
+                    os.remove(partial)
+                    error("cannot put Android CLI at " .. cached .. ": " .. tostring(why), 0)
+                end
+            end
+            os.remove(partial)
+        end
     end
 
     file.mkdir(M.cli_dir(root))

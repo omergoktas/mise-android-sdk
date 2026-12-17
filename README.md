@@ -37,7 +37,7 @@ The tool fits a task's own `tools` as well as `[tools]`. Because every configura
 
 ## How It Installs
 
-- **Android CLI:** the plugin pins a standalone version of Google's Android CLI (`1.1.17205650`) by exact URL and SHA-256 digest per platform, installs it into `<bundle>/cli/<ver>`, and removes older `cli/<old-ver>` folders when the pin moves without disturbing installed SDK packages. It never installs `cmdline-tools` on its own and never downloads Google's unpinned CLI starter into `~/.android/bin/`.
+- **Android CLI:** the plugin pins a standalone version of Google's Android CLI (`1.1.17205650`) by exact URL and SHA-256 digest per platform, installs it into `<bundle>/cli/<ver>`, and removes older `cli/<old-ver>` folders when the pin moves without disturbing installed SDK packages. It never installs `cmdline-tools` on its own and never downloads Google's unpinned Android CLI into `~/.android/bin/`.
 - **SDK packages:** the pinned Android CLI installs missing packages with `android-cli --no-metrics --sdk=<bundle> sdk install <packages>` (with `BAZEL_TEST=1` set for `android-cli` alone to suppress its background update banner), accepting licenses automatically.
 - **Launcher:** writes `launcher/android` on macOS and Linux, and both `launcher/android.cmd` (for `cmd.exe`, PowerShell, `niubash`, and mise shims) and `launcher/android` (for Git Bash / MSYS2) on Windows. The launcher runs the pinned CLI with `BAZEL_TEST=1` and refuses `android update` so the pinned binary is not overwritten in place.
 - **Repair:** whenever mise checks whether the bundle satisfies a config, the plugin verifies the pinned Android CLI's SHA-256, the launcher scripts, and every requested package's `package.xml` from disk with no network. Anything missing or modified is restored in place. `mise uninstall android-sdk@<bundle>` removes the whole bundle.
@@ -45,11 +45,10 @@ The tool fits a task's own `tools` as well as `[tools]`. Because every configura
 
 ## What It Hands On
 
-- **`ANDROID_SDK_ROOT` and `ANDROID_HOME`:** the bundle directory.
-- **`ANDROID_NDK_ROOT`:** the first `ndk;<version>` package's folder when requested in `packages`.
+- **`ANDROID_SDK_ROOT` and `ANDROID_HOME`:** the bundle directory (with forward slashes on every system).
+- **`ANDROID_CLI_BIN`:** the bundle's `launcher/android` (`launcher\android.cmd` on Windows), so Google's opt-in `sdkmanager` script delegates to the pinned CLI launcher instead of Google's unpinned starter.
+- **`ANDROID_NDK_ROOT`:** the first `ndk;<version>` package's folder when requested in `packages` (with forward slashes on every system).
 - **`PATH`:** `launcher` (wrapping `android`), plus `cmdline-tools/<ver>/bin`, `platform-tools`, and `emulator` when present in the bundle.
-
-All environment paths use forward slashes on every system.
 
 ## Platform Limits
 

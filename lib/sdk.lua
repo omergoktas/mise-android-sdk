@@ -72,31 +72,43 @@ local function copy_atomic(src, dst, executable)
     reader:close()
 
     local partial = dst .. ".tmp-" .. M.unique()
-    local writer, werr = io.open(partial, "wb")
-    if not writer then
-        error("cannot write " .. partial .. ": " .. tostring(werr), 0)
+    local ok, err = pcall(function()
+        local writer, werr = io.open(partial, "wb")
+        if not writer then
+            error("cannot write " .. partial .. ": " .. tostring(werr), 0)
+        end
+        writer:write(data)
+        writer:close()
+        if executable and RUNTIME.osType ~= "windows" then
+            cmd.exec(partial, { shell = { "chmod", "755" } })
+        end
+        move_replace(partial, dst)
+    end)
+    if not ok then
+        os.remove(partial)
+        error(err, 0)
     end
-    writer:write(data)
-    writer:close()
-    if executable and RUNTIME.osType ~= "windows" then
-        cmd.exec(partial, { shell = { "chmod", "755" } })
-    end
-    move_replace(partial, dst)
 end
 
 local function write_atomic(target, content, executable)
     local dir = target:match("^(.*)[/\\]")
     local partial = file.join_path(dir, ".tmp-" .. M.unique())
-    local handle, err = io.open(partial, "wb")
-    if not handle then
-        error("cannot write " .. target .. ": " .. tostring(err), 0)
+    local ok, err = pcall(function()
+        local handle, oerr = io.open(partial, "wb")
+        if not handle then
+            error("cannot write " .. target .. ": " .. tostring(oerr), 0)
+        end
+        handle:write(content)
+        handle:close()
+        if executable and RUNTIME.osType ~= "windows" then
+            cmd.exec(partial, { shell = { "chmod", "755" } })
+        end
+        move_replace(partial, target)
+    end)
+    if not ok then
+        os.remove(partial)
+        error(err, 0)
     end
-    handle:write(content)
-    handle:close()
-    if executable and RUNTIME.osType ~= "windows" then
-        cmd.exec(partial, { shell = { "chmod", "755" } })
-    end
-    move_replace(partial, target)
 end
 
 function M.validate_bundle(name)
@@ -243,7 +255,9 @@ function M.ensure_cli(root)
         error("Android CLI " .. M.cli_version .. " has no binary for " .. key, 0)
     end
 
-    remove_legacy_cmdline_tools(root)
+    if not file.exists(file.join_path(root, "cli")) then
+        remove_legacy_cmdline_tools(root)
+    end
 
     if M.has_cli(root) then
         prune_old_cli(root)
@@ -349,6 +363,10 @@ end
 
 function M.launcher_dir(root)
     return file.join_path(root, "launcher")
+end
+
+function M.launcher_path(root)
+    return file.join_path(M.launcher_dir(root), RUNTIME.osType == "windows" and "android.cmd" or "android")
 end
 
 local UPDATE_REFUSED =

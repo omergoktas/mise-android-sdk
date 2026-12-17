@@ -6,7 +6,7 @@
 -- bundles using a pinned standalone copy of Google's Android CLI.
 PLUGIN = {
     name = "android-sdk",
-    version = "3.0.0",
+    version = "3.0.1",
     description = "Install Android SDK packages in user-named bundles",
     homepage = "https://github.com/omergoktas/mise-android-sdk",
     license = "MIT",

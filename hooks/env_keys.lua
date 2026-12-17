@@ -3,9 +3,9 @@
 -- Copyright (c) 2026 Ömer Göktaş
 
 -- Exports the bundle directory as ANDROID_SDK_ROOT and ANDROID_HOME, the
--- requested NDK as ANDROID_NDK_ROOT (all with forward slashes), and puts the
--- android launcher plus any installed cmdline-tools, platform-tools and
--- emulator directories on PATH.
+-- android launcher as ANDROID_CLI_BIN, the requested NDK as ANDROID_NDK_ROOT,
+-- and puts the android launcher plus any installed cmdline-tools,
+-- platform-tools and emulator directories on PATH.
 function PLUGIN:EnvKeys(ctx)
     local file = require("file")
     local sdk = require("sdk")
@@ -13,6 +13,7 @@ function PLUGIN:EnvKeys(ctx)
     local keys = {
         { key = "ANDROID_SDK_ROOT", value = root },
         { key = "ANDROID_HOME", value = root },
+        { key = "ANDROID_CLI_BIN", value = sdk.launcher_path(ctx.path) },
     }
     local ok, packages = pcall(sdk.requested, ctx.options)
     local requested = ok and packages or {}
